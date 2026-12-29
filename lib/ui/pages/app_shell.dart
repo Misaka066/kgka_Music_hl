@@ -1237,60 +1237,64 @@ class _KaNavigationRail extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 Expanded(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (onSearch != null) ...[
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (onSearch != null) ...[
+                            _KaRailDestination(
+                              label: '搜索',
+                              icon: Icons.search_rounded,
+                              selectedIcon: Icons.search_rounded,
+                              selected: false,
+                              onTap: onSearch!,
+                            ),
+                            const SizedBox(height: 6),
+                          ],
                           _KaRailDestination(
-                            label: '搜索',
-                            icon: Icons.search_rounded,
-                            selectedIcon: Icons.search_rounded,
-                            selected: false,
-                            onTap: onSearch!,
+                            label: '首页',
+                            icon: Icons.home_outlined,
+                            selectedIcon: Icons.home_rounded,
+                            selected: currentIndex == 0,
+                            onTap: () => onTap(0),
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 6),
+                          _KaRailDestination(
+                            label: '排行榜',
+                            icon: Icons.leaderboard_rounded,
+                            selectedIcon: Icons.leaderboard_rounded,
+                            selected: currentIndex == 1,
+                            onTap: () => onTap(1),
+                          ),
+                          const SizedBox(height: 6),
+                          _KaRailDestination(
+                            label: '电台',
+                            icon: Icons.radio_rounded,
+                            selectedIcon: Icons.radio_rounded,
+                            selected: currentIndex == 2,
+                            onTap: () => onTap(2),
+                          ),
+                          const SizedBox(height: 6),
+                          _KaRailDestination(
+                            label: '我的',
+                            icon: Icons.library_music_outlined,
+                            selectedIcon: Icons.library_music_rounded,
+                            selected: currentIndex == 3,
+                            onTap: () => onTap(3),
+                          ),
+                          const SizedBox(height: 12),
+                          _KaRailDestination(
+                            label: '设置',
+                            icon: Icons.settings_outlined,
+                            selectedIcon: Icons.settings_rounded,
+                            selected: false,
+                            onTap: onSettings,
+                          ),
                         ],
-                        _KaRailDestination(
-                          label: '首页',
-                          icon: Icons.home_outlined,
-                          selectedIcon: Icons.home_rounded,
-                          selected: currentIndex == 0,
-                          onTap: () => onTap(0),
-                        ),
-                        const SizedBox(height: 4),
-                        _KaRailDestination(
-                          label: '排行榜',
-                          icon: Icons.leaderboard_rounded,
-                          selectedIcon: Icons.leaderboard_rounded,
-                          selected: currentIndex == 1,
-                          onTap: () => onTap(1),
-                        ),
-                        const SizedBox(height: 4),
-                        _KaRailDestination(
-                          label: '电台',
-                          icon: Icons.radio_rounded,
-                          selectedIcon: Icons.radio_rounded,
-                          selected: currentIndex == 2,
-                          onTap: () => onTap(2),
-                        ),
-                        const SizedBox(height: 4),
-                        _KaRailDestination(
-                          label: '我的',
-                          icon: Icons.library_music_outlined,
-                          selectedIcon: Icons.library_music_rounded,
-                          selected: currentIndex == 3,
-                          onTap: () => onTap(3),
-                        ),
-                        const SizedBox(height: 12),
-                        _KaRailDestination(
-                          label: '设置',
-                          icon: Icons.settings_outlined,
-                          selectedIcon: Icons.settings_rounded,
-                          selected: false,
-                          onTap: onSettings,
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -1331,45 +1335,71 @@ class _KaRailDestination extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final borderRadius = BorderRadius.circular(AppRadius.md);
+    final selectedBg = colorScheme.primary.withValues(
+      alpha: isDark ? .18 : .11,
+    );
+    final selectedBorder = colorScheme.primary.withValues(
+      alpha: isDark ? .26 : .16,
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(AppRadius.lg),
-          child: AnimatedContainer(
-            duration: AppMotion.fast,
-            curve: AppMotion.ease,
-            height: 58,
-            decoration: BoxDecoration(
-              color: selected
-                  ? colorScheme.primary.withValues(alpha: .10)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppRadius.lg),
+      child: Semantics(
+        selected: selected,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: borderRadius,
+            hoverColor: colorScheme.onSurface.withValues(
+              alpha: isDark ? .08 : .05,
             ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  selected ? selectedIcon : icon,
-                  color: selected
-                      ? colorScheme.onSurface
-                      : colorScheme.onSurfaceVariant,
-                  size: 22,
+            highlightColor: colorScheme.onSurface.withValues(
+              alpha: isDark ? .10 : .06,
+            ),
+            splashColor: colorScheme.primary.withValues(
+              alpha: isDark ? .14 : .08,
+            ),
+            child: AnimatedContainer(
+              duration: AppMotion.fast,
+              curve: AppMotion.ease,
+              width: double.infinity,
+              height: 56,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              decoration: BoxDecoration(
+                color: selected ? selectedBg : Colors.transparent,
+                borderRadius: borderRadius,
+                border: Border.all(
+                  color: selected ? selectedBorder : Colors.transparent,
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  label,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    selected ? selectedIcon : icon,
                     color: selected
                         ? colorScheme.onSurface
                         : colorScheme.onSurfaceVariant,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    size: 22,
                   ),
-                ),
-              ],
+                  const SizedBox(height: 4),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: selected
+                          ? colorScheme.onSurface
+                          : colorScheme.onSurfaceVariant,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
