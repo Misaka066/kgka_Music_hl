@@ -181,10 +181,7 @@ void main() {
   }
 
   Finder destinationInkWellFinder(String label) {
-    return find.ancestor(
-      of: find.text(label),
-      matching: find.byType(InkWell),
-    );
+    return find.ancestor(of: find.text(label), matching: find.byType(InkWell));
   }
 
   for (final isDark in [false, true]) {
@@ -197,13 +194,19 @@ void main() {
           await pumpDesktopAppShell(tester, themeData: themeData);
 
           const labels = ['搜索', '首页', '排行榜', '电台', '我的', '设置'];
-          const expectedRadius = BorderRadius.all(Radius.circular(AppRadius.md));
+          const expectedRadius = BorderRadius.all(
+            Radius.circular(AppRadius.md),
+          );
 
           for (final label in labels) {
             final tileFinder = destinationTileFinder(label);
             final inkWellFinder = destinationInkWellFinder(label);
             expect(tileFinder, findsOneWidget, reason: 'missing tile $label');
-            expect(inkWellFinder, findsOneWidget, reason: 'missing InkWell $label');
+            expect(
+              inkWellFinder,
+              findsOneWidget,
+              reason: 'missing InkWell $label',
+            );
 
             // 88px rail - 1px right border - 20px horizontal padding = 67px
             final tileSize = tester.getSize(tileFinder);
@@ -211,7 +214,8 @@ void main() {
             expect(
               tileSize.width,
               closeTo(67, 1),
-              reason: '$label highlight should fill rail inner width instead of shrinking to icon width',
+              reason:
+                  '$label highlight should fill rail inner width instead of shrinking to icon width',
             );
             expect(tileSize.height, 56);
             expect(inkWellSize, tileSize);
@@ -227,9 +231,8 @@ void main() {
             return container.decoration! as BoxDecoration;
           }
 
-          final expectedSelectedColor = themeData.colorScheme.primary.withValues(
-            alpha: isDark ? .18 : .11,
-          );
+          final expectedSelectedColor = themeData.colorScheme.primary
+              .withValues(alpha: isDark ? .18 : .11);
 
           // 初始选中“首页”
           expect(decorationOf('首页').color, expectedSelectedColor);
@@ -275,7 +278,10 @@ void main() {
         expect(tester.takeException(), isNull);
 
         for (final label in ['搜索', '首页', '排行榜', '电台', '我的', '设置']) {
-          expect(tester.getSize(destinationTileFinder(label)).width, closeTo(67, 1));
+          expect(
+            tester.getSize(destinationTileFinder(label)).width,
+            closeTo(67, 1),
+          );
         }
 
         await tester.pumpWidget(const SizedBox.shrink());
