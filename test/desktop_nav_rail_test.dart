@@ -208,12 +208,12 @@ void main() {
               reason: 'missing InkWell $label',
             );
 
-            // 88px rail - 1px right border - 20px horizontal padding = 67px
+            // 80px floating dock - 16px horizontal padding = 64px
             final tileSize = tester.getSize(tileFinder);
             final inkWellSize = tester.getSize(inkWellFinder);
             expect(
               tileSize.width,
-              closeTo(67, 1),
+              closeTo(64, 0.01),
               reason:
                   '$label highlight should fill rail inner width instead of shrinking to icon width',
             );
@@ -280,7 +280,7 @@ void main() {
         for (final label in ['搜索', '首页', '排行榜', '电台', '我的', '设置']) {
           expect(
             tester.getSize(destinationTileFinder(label)).width,
-            closeTo(67, 1),
+            closeTo(64, 0.01),
           );
         }
 

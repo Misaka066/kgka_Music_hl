@@ -75,10 +75,7 @@ void main() {
         guard.decide(PlayOrigin.systemMedia, _bluetooth),
         PlayDecision.deny,
       );
-      expect(
-        guard.decide(PlayOrigin.automatic, _bluetooth),
-        PlayDecision.deny,
-      );
+      expect(guard.decide(PlayOrigin.automatic, _bluetooth), PlayDecision.deny);
     });
 
     test('临时打断/duck：非用户来源 defer', () {
@@ -123,10 +120,7 @@ void main() {
     test('断连暂停后路由落回扬声器：automatic defer', () {
       final guard = PlaybackGuard();
       guard.recordPause(PauseCause.disconnect, _bluetooth);
-      expect(
-        guard.decide(PlayOrigin.automatic, _speaker),
-        PlayDecision.defer,
-      );
+      expect(guard.decide(PlayOrigin.automatic, _speaker), PlayDecision.defer);
     });
 
     test('断连暂停后外部设备回连：automatic allow', () {
@@ -141,10 +135,7 @@ void main() {
     test('无路由信息平台：断连后 automatic 保持挂起', () {
       final guard = PlaybackGuard();
       guard.recordPause(PauseCause.disconnect, _unknown);
-      expect(
-        guard.decide(PlayOrigin.automatic, _unknown),
-        PlayDecision.defer,
-      );
+      expect(guard.decide(PlayOrigin.automatic, _unknown), PlayDecision.defer);
     });
   });
 
@@ -152,10 +143,7 @@ void main() {
     test('用户暂停后 automatic defer，systemMedia/externalLink 放行', () {
       final guard = PlaybackGuard();
       guard.recordPause(PauseCause.user, _speaker);
-      expect(
-        guard.decide(PlayOrigin.automatic, _speaker),
-        PlayDecision.defer,
-      );
+      expect(guard.decide(PlayOrigin.automatic, _speaker), PlayDecision.defer);
       expect(
         guard.decide(PlayOrigin.systemMedia, _speaker),
         PlayDecision.allow,
@@ -166,20 +154,51 @@ void main() {
       );
     });
 
-    test('用户暂停后，后续系统事件不得改写为可恢复原因', () {
-      final guard = PlaybackGuard();
-      guard.recordPause(PauseCause.user, _speaker);
-      // 断连事件发生在用户已暂停之后：不得解锁自动恢复。
-      guard.recordPause(PauseCause.disconnect, _speaker);
+    void checkReconnect(PlaybackGuard guard, {required bool disconnected}) {
       expect(
-        guard.decide(PlayOrigin.automatic, _speaker),
-        PlayDecision.defer,
+        guard.lastPause,
+        disconnected ? PauseCause.disconnect : PauseCause.user,
       );
+      expect(
+        guard.decide(PlayOrigin.systemMedia, _speaker),
+        disconnected ? PlayDecision.defer : PlayDecision.allow,
+      );
+      expect(guard.decide(PlayOrigin.automatic, _speaker), PlayDecision.defer);
+      expect(guard.recordRouteReady(_bluetooth), disconnected);
+      expect(guard.resumeAfterInterruption, disconnected);
+      expect(
+        guard.decide(PlayOrigin.automatic, _bluetooth),
+        disconnected ? PlayDecision.allow : PlayDecision.defer,
+      );
+    }
+
+    test('5 秒内 pause 与 noisy 任一先到都阻止媒体键外放，回连可恢复', () {
+      final pauseFirst = PlaybackGuard()
+        ..recordPause(PauseCause.user, _bluetooth)
+        ..recordPause(PauseCause.disconnect, _speaker);
+      final noisyFirst = PlaybackGuard()
+        ..recordPause(PauseCause.disconnect, _speaker)
+        ..recordPause(PauseCause.user, _speaker);
+      checkReconnect(pauseFirst, disconnected: true);
+      checkReconnect(noisyFirst, disconnected: true);
+    });
+
+    test('相隔超过 5 秒时只保留先到的暂停原因，手动暂停不因回连恢复', () async {
+      final pauseFirst = PlaybackGuard()
+        ..recordPause(PauseCause.user, _bluetooth);
+      final noisyFirst = PlaybackGuard()
+        ..recordPause(PauseCause.disconnect, _speaker);
+      // recordPause 使用 DateTime.now，两个顺序共用一次真实等待。
+      await Future<void>.delayed(const Duration(milliseconds: 5050));
+      pauseFirst.recordPause(PauseCause.disconnect, _speaker);
+      noisyFirst.recordPause(PauseCause.user, _speaker);
+      checkReconnect(pauseFirst, disconnected: false);
+      checkReconnect(noisyFirst, disconnected: true);
     });
   });
 
   group('decide: 疑似外放态（B3/B5）', () {
-    test('只连通话通道的蓝牙：非用户来源一律 deny', () {
+    test('只连通话通道的蓝牙：非用户自动起播一律 deny，已播会话曲终顺播仍放行', () {
       final guard = PlaybackGuard();
       expect(
         guard.decide(PlayOrigin.systemMedia, _callOnlyBluetooth),
@@ -197,6 +216,70 @@ void main() {
         guard.decide(PlayOrigin.userTap, _callOnlyBluetooth),
         PlayDecision.allow,
       );
+      // 用户已主动开播且未发生断连时，曲终顺播下一首不应被仅通话蓝牙掐断。
+      expect(
+        guard.decide(PlayOrigin.trackTransition, _callOnlyBluetooth),
+        PlayDecision.allow,
+      );
+    });
+
+    test('曲终顺播在断连、用户暂停或强焦点丢失时仍严格拦截，降音期间允许连续切歌', () {
+      final guard = PlaybackGuard();
+
+      // 降音（提示音/导航）：automatic 挂起，但正在播的曲终顺播继续低音量衔接。
+      guard.recordInterruptionBegin(
+        InterruptionPhase.ducked,
+        wasPlaying: true,
+        currentRoute: _bluetooth,
+      );
+      expect(
+        guard.decide(PlayOrigin.automatic, _bluetooth),
+        PlayDecision.defer,
+      );
+      expect(
+        guard.decide(PlayOrigin.trackTransition, _bluetooth),
+        PlayDecision.allow,
+      );
+
+      // 来电与永久失焦仍严格拦截。
+      guard.recordInterruptionBegin(
+        InterruptionPhase.transient,
+        wasPlaying: true,
+        currentRoute: _bluetooth,
+      );
+      expect(
+        guard.decide(PlayOrigin.trackTransition, _bluetooth),
+        PlayDecision.defer,
+      );
+      guard.recordInterruptionBegin(
+        InterruptionPhase.permanent,
+        wasPlaying: true,
+        currentRoute: _bluetooth,
+      );
+      expect(
+        guard.decide(PlayOrigin.trackTransition, _bluetooth),
+        PlayDecision.deny,
+      );
+      guard.recordInterruptionEnd(permanentLossResolved: true);
+
+      // 断连后仅剩通话蓝牙或落回扬声器：曲终顺播绝不外放。
+      guard.recordPause(PauseCause.disconnect, _bluetooth);
+      expect(
+        guard.decide(PlayOrigin.trackTransition, _callOnlyBluetooth),
+        PlayDecision.defer,
+      );
+      expect(
+        guard.decide(PlayOrigin.trackTransition, _speaker),
+        PlayDecision.defer,
+      );
+
+      // 用户主动暂停后不得自动顺播。
+      guard.recordUserPlay();
+      guard.recordPause(PauseCause.user, _bluetooth);
+      expect(
+        guard.decide(PlayOrigin.trackTransition, _bluetooth),
+        PlayDecision.defer,
+      );
     });
 
     test('automatic 路由一致性：暂停前在扬声器上则允许扬声器恢复', () {
@@ -204,20 +287,14 @@ void main() {
       // 用户本来就用手机扬声器外放听歌，通话结束后允许原位恢复。
       guard.recordPause(PauseCause.interruption, _speaker);
       guard.recordInterruptionEnd();
-      expect(
-        guard.decide(PlayOrigin.automatic, _speaker),
-        PlayDecision.allow,
-      );
+      expect(guard.decide(PlayOrigin.automatic, _speaker), PlayDecision.allow);
     });
 
     test('automatic 路由一致性：暂停前在蓝牙上则不得从扬声器恢复（B4/B6）', () {
       final guard = PlaybackGuard();
       guard.recordPause(PauseCause.interruption, _bluetooth);
       guard.recordInterruptionEnd();
-      expect(
-        guard.decide(PlayOrigin.automatic, _speaker),
-        PlayDecision.defer,
-      );
+      expect(guard.decide(PlayOrigin.automatic, _speaker), PlayDecision.defer);
       // 蓝牙回连后允许恢复。
       expect(
         guard.decide(PlayOrigin.automatic, _bluetooth),
@@ -233,10 +310,7 @@ void main() {
         currentRoute: _unknown,
       );
       guard.recordInterruptionEnd();
-      expect(
-        guard.decide(PlayOrigin.automatic, _unknown),
-        PlayDecision.allow,
-      );
+      expect(guard.decide(PlayOrigin.automatic, _unknown), PlayDecision.allow);
       expect(
         guard.decide(PlayOrigin.systemMedia, _unknown),
         PlayDecision.allow,
@@ -268,18 +342,14 @@ void main() {
       );
       guard.recordInterruptionEnd();
       expect(guard.resumeAfterInterruption, isFalse);
-      expect(guard.decide(PlayOrigin.automatic, _bluetooth), PlayDecision.defer);
+      expect(
+        guard.decide(PlayOrigin.automatic, _bluetooth),
+        PlayDecision.defer,
+      );
     });
   });
 
   group('recordRouteReady', () {
-    test('断连暂停后路由回连解除挂起', () {
-      final guard = PlaybackGuard();
-      guard.recordPause(PauseCause.disconnect, _bluetooth);
-      expect(guard.recordRouteReady(_bluetooth), isTrue);
-      expect(guard.decide(PlayOrigin.automatic, _bluetooth), PlayDecision.allow);
-    });
-
     test('非断连暂停不受 routeReady 影响', () {
       final guard = PlaybackGuard();
       guard.recordPause(PauseCause.user, _speaker);
@@ -296,7 +366,10 @@ void main() {
         reason: '提前清归因会在续播失败时造成内存与磁盘不一致',
       );
       // 路由已回外部输出，automatic 可以尝试续播。
-      expect(guard.decide(PlayOrigin.automatic, _bluetooth), PlayDecision.allow);
+      expect(
+        guard.decide(PlayOrigin.automatic, _bluetooth),
+        PlayDecision.allow,
+      );
       // 但扬声器上仍必须挂起，直到起播成功（_startPlayback 清归因）。
       expect(guard.decide(PlayOrigin.automatic, _speaker), PlayDecision.defer);
     });
@@ -366,7 +439,10 @@ void main() {
       guard.recordPause(PauseCause.disconnect, _bluetooth);
       guard.recordUserPlay();
       expect(guard.lastPause, isNull);
-      expect(guard.decide(PlayOrigin.automatic, _bluetooth), PlayDecision.allow);
+      expect(
+        guard.decide(PlayOrigin.automatic, _bluetooth),
+        PlayDecision.allow,
+      );
     });
 
     test('来电中用户点歌：打断恢复资格保留，焦点归还后可接管意图', () {

@@ -28,6 +28,7 @@ import '../adaptive_layout.dart';
 import 'artist_detail_page.dart';
 import 'playlist_detail_page.dart';
 import 'song_detail_page.dart';
+import 'song_recognition_page.dart';
 import 'dart:math' as math;
 
 class SearchPage extends StatefulWidget {
@@ -52,7 +53,7 @@ class SearchPage extends StatefulWidget {
 enum _SearchPlatform { kugou, netease }
 
 /// 搜索类型。
-enum _SearchType { song, album }
+enum _SearchType { song, artist, album, special }
 
 class _SearchPageState extends State<SearchPage> {
   final _controller = TextEditingController();
@@ -66,6 +67,8 @@ class _SearchPageState extends State<SearchPage> {
   bool _suggestLoading = false;
   List<Song> _results = const [];
   List<ArtistAlbum> _albums = const [];
+  List<SearchArtistItem> _artists = const [];
+  List<PlaylistSummary> _playlists = const [];
   bool _loading = false;
   bool _searched = false;
   String? _searchError;
@@ -169,6 +172,8 @@ class _SearchPageState extends State<SearchPage> {
         _suggestLoading = false;
         _results = const [];
         _albums = const [];
+        _artists = const [];
+        _playlists = const [];
         _searched = false;
         _loading = false;
         _lastSearchedKeyword = '';
@@ -223,28 +228,55 @@ class _SearchPageState extends State<SearchPage> {
       _lastSearchedKeyword = keywords;
     });
     try {
-      if (type == _SearchType.album) {
-        final albums = await widget.api.searchAlbums(keywords);
-        if (!_isCurrentSearch(serial, keywords, type, platform)) return;
-        setState(() {
-          _albums = albums;
-          _results = const [];
-        });
-      } else {
-        final songs = platform == _SearchPlatform.netease
-            ? await widget.api.searchNetEaseSongs(keywords)
-            : await widget.api.searchSongs(keywords);
-        if (!_isCurrentSearch(serial, keywords, type, platform)) return;
-        setState(() {
-          _results = songs;
-          _albums = const [];
-        });
+      switch (type) {
+        case _SearchType.artist:
+          // 歌手搜索仅酷狗源支持，不受平台切换影响。
+          final artists = await widget.api.searchArtists(keywords);
+          if (!_isCurrentSearch(serial, keywords, type, platform)) return;
+          setState(() {
+            _artists = artists;
+            _results = const [];
+            _albums = const [];
+            _playlists = const [];
+          });
+        case _SearchType.special:
+          // 歌单搜索仅酷狗源支持，不受平台切换影响。
+          final playlists = await widget.api.searchPlaylists(keywords);
+          if (!_isCurrentSearch(serial, keywords, type, platform)) return;
+          setState(() {
+            _playlists = playlists;
+            _results = const [];
+            _albums = const [];
+            _artists = const [];
+          });
+        case _SearchType.album:
+          final albums = await widget.api.searchAlbums(keywords);
+          if (!_isCurrentSearch(serial, keywords, type, platform)) return;
+          setState(() {
+            _albums = albums;
+            _results = const [];
+            _artists = const [];
+            _playlists = const [];
+          });
+        case _SearchType.song:
+          final songs = platform == _SearchPlatform.netease
+              ? await widget.api.searchNetEaseSongs(keywords)
+              : await widget.api.searchSongs(keywords);
+          if (!_isCurrentSearch(serial, keywords, type, platform)) return;
+          setState(() {
+            _results = songs;
+            _albums = const [];
+            _artists = const [];
+            _playlists = const [];
+          });
       }
     } catch (error) {
       if (!_isCurrentSearch(serial, keywords, type, platform)) return;
       setState(() {
         _results = const [];
         _albums = const [];
+        _artists = const [];
+        _playlists = const [];
         _searchError = switch (error) {
           http.ClientException() => '无法连接，请检查网络',
           TimeoutException() => '请求超时，请检查网络后重试',
@@ -256,7 +288,7 @@ class _SearchPageState extends State<SearchPage> {
       });
       return;
     } finally {
-      if (mounted && serial == _searchSerial) {
+      if (_isCurrentSearch(serial, keywords, type, platform)) {
         setState(() => _loading = false);
       }
     }
@@ -283,6 +315,8 @@ class _SearchPageState extends State<SearchPage> {
   ) {
     return mounted &&
         serial == _searchSerial &&
+        // 返回或替换转场时页面仍挂载，但路由已失效。被详情页临时覆盖时仍有效。
+        ModalRoute.isActiveOf(context) != false &&
         keywords == _lastSearchedKeyword &&
         _controller.text.trim() == keywords &&
         type == _type &&
@@ -302,6 +336,29 @@ class _SearchPageState extends State<SearchPage> {
     _search(keyword);
   }
 
+  Widget _recognitionButton() => IconButton(
+    tooltip: '听歌识曲',
+    icon: const Icon(Icons.graphic_eq_rounded),
+    onPressed: () {
+      _focusNode.unfocus();
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => SongRecognitionPage(
+            auth: widget.auth,
+            player: widget.player,
+            onSearchSong: (query) {
+              Navigator.of(context).pop();
+              if (!mounted) return;
+              // 保留用户选择的音源，直接搜单曲，避免先按旧词触发一次搜索。
+              _type = _SearchType.song;
+              _onKeywordTap(query);
+            },
+          ),
+        ),
+      );
+    },
+  );
+
   void _switchPlatform(_SearchPlatform platform) {
     if (_platform == platform) return;
     setState(() => _platform = platform);
@@ -314,7 +371,14 @@ class _SearchPageState extends State<SearchPage> {
 
   void _switchType(_SearchType type) {
     if (_type == type) return;
-    setState(() => _type = type);
+    // 旧类型的结果不再属于当前 Tab，切换时先清空，避免闪出上一类列表。
+    setState(() {
+      _type = type;
+      _results = const [];
+      _albums = const [];
+      _artists = const [];
+      _playlists = const [];
+    });
     // 已有搜索关键词时切换类型后自动重新搜索
     final text = _controller.text.trim();
     if (text.isNotEmpty && _searched) {
@@ -331,6 +395,34 @@ class _SearchPageState extends State<SearchPage> {
           auth: widget.auth,
           player: widget.player,
           playlist: PlaylistSummary.fromAlbum(album),
+        ),
+      ),
+    );
+  }
+
+  /// 打开歌手搜索结果对应的歌手详情页。
+  void _openArtistItem(SearchArtistItem artist) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ArtistDetailPage(
+          api: widget.api,
+          auth: widget.auth,
+          artist: artist.toArtistRef(),
+          player: widget.player,
+        ),
+      ),
+    );
+  }
+
+  /// 打开歌单搜索结果对应的歌单详情页。
+  void _openPlaylist(PlaylistSummary playlist) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PlaylistDetailPage(
+          api: widget.api,
+          auth: widget.auth,
+          player: widget.player,
+          playlist: playlist,
         ),
       ),
     );
@@ -452,6 +544,7 @@ class _SearchPageState extends State<SearchPage> {
             ),
           ),
         ),
+        _recognitionButton(),
         const SizedBox(width: 12),
         ElevatedButton(
           onPressed: _controller.text.trim().isNotEmpty
@@ -618,6 +711,7 @@ class _SearchPageState extends State<SearchPage> {
             ),
           ),
           actions: [
+            _recognitionButton(),
             // 有内容时右上角是「搜索」，点一下主动发起搜索；
             // 输入框清空后变回「取消」，点了关闭搜索页。
             TextButton(
@@ -669,7 +763,7 @@ class _SearchPageState extends State<SearchPage> {
         // 类型/平台切换栏（仅搜索状态下显示）
         if (text.isNotEmpty || _searched) ...[
           _TypeSelector(type: _type, onChanged: _switchType),
-          // 专辑搜索目前仅酷狗源支持，歌曲搜索才显示平台切换
+          // 只有歌曲搜索同时支持网易云，其余类型（歌手/专辑/歌单）仅酷狗源
           if (_type == _SearchType.song)
             _PlatformSelector(platform: _platform, onChanged: _switchPlatform),
         ],
@@ -692,28 +786,46 @@ class _SearchPageState extends State<SearchPage> {
       if (_searchError case final error?) {
         return _SearchFeedback(title: error, onRetry: _onSubmit);
       }
-      if (_type == _SearchType.album) {
-        return _albums.isEmpty
-            ? _SearchFeedback(title: '没有找到「$text」相关专辑')
-            : _AlbumResults(
-                albums: _albums,
-                onTap: _openAlbum,
-                controller: _resultsScrollController,
-              );
+      switch (_type) {
+        case _SearchType.artist:
+          return _artists.isEmpty
+              ? _SearchFeedback(title: '没有找到「$text」相关歌手')
+              : _ArtistResults(
+                  artists: _artists,
+                  onTap: _openArtistItem,
+                  controller: _resultsScrollController,
+                );
+        case _SearchType.special:
+          return _playlists.isEmpty
+              ? _SearchFeedback(title: '没有找到「$text」相关歌单')
+              : _PlaylistResults(
+                  playlists: _playlists,
+                  onTap: _openPlaylist,
+                  controller: _resultsScrollController,
+                );
+        case _SearchType.album:
+          return _albums.isEmpty
+              ? _SearchFeedback(title: '没有找到「$text」相关专辑')
+              : _AlbumResults(
+                  albums: _albums,
+                  onTap: _openAlbum,
+                  controller: _resultsScrollController,
+                );
+        case _SearchType.song:
+          return _results.isEmpty
+              ? _SearchFeedback(title: '没有找到「$text」相关歌曲')
+              : _SearchResults(
+                  songs: _results,
+                  onPlay: _playSong,
+                  isLiked: (song) => widget.auth.isLiked(song),
+                  onLikeTap: (song) =>
+                      FavoriteAction.toggle(context, widget.auth, song),
+                  auth: widget.auth,
+                  player: widget.player,
+                  onViewArtist: _openArtist,
+                  controller: _resultsScrollController,
+                );
       }
-      return _results.isEmpty
-          ? _SearchFeedback(title: '没有找到「$text」相关歌曲')
-          : _SearchResults(
-              songs: _results,
-              onPlay: _playSong,
-              isLiked: (song) => widget.auth.isLiked(song),
-              onLikeTap: (song) =>
-                  FavoriteAction.toggle(context, widget.auth, song),
-              auth: widget.auth,
-              player: widget.player,
-              onViewArtist: _openArtist,
-              controller: _resultsScrollController,
-            );
     }
 
     if (text.isEmpty) {
@@ -991,7 +1103,7 @@ class _HighlightedKeyword extends StatelessWidget {
   }
 }
 
-/// 类型切换选择器（单曲/专辑）。
+/// 类型切换选择器（单曲/歌手/专辑/歌单）。
 class _TypeSelector extends StatelessWidget {
   const _TypeSelector({required this.type, required this.onChanged});
 
@@ -1005,7 +1117,12 @@ class _TypeSelector extends StatelessWidget {
       child: AppSegmentedControl<_SearchType>(
         values: _SearchType.values,
         selected: type,
-        labelBuilder: (value) => value == _SearchType.song ? '单曲' : '专辑',
+        labelBuilder: (value) => switch (value) {
+          _SearchType.song => '单曲',
+          _SearchType.artist => '歌手',
+          _SearchType.album => '专辑',
+          _SearchType.special => '歌单',
+        },
         onSelected: onChanged,
       ),
     );
@@ -1167,6 +1284,11 @@ class _HotSearchPanelState extends State<_HotSearchPanel> {
     super.dispose();
   }
 
+  void _selectPage(int page) {
+    if (_page == page) return;
+    setState(() => _page = page);
+  }
+
   @override
   Widget build(BuildContext context) {
     final categories = widget.categories;
@@ -1193,7 +1315,7 @@ class _HotSearchPanelState extends State<_HotSearchPanel> {
                 label: categories[index].name,
                 active: active,
                 onTap: () {
-                  _pageScrolling = true;
+                  if (index == _page && !_pageScrolling) return;
                   _pageController.animateToPage(
                     index,
                     duration: const Duration(milliseconds: 260),
@@ -1208,24 +1330,19 @@ class _HotSearchPanelState extends State<_HotSearchPanel> {
         Expanded(
           child: NotificationListener<ScrollNotification>(
             onNotification: (notification) {
+              if (notification.depth != 0) return false;
               if (notification is ScrollStartNotification) {
                 _pageScrolling = true;
               } else if (notification is ScrollEndNotification) {
-                final page = (_pageController.page ?? _page.toDouble())
-                    .round()
-                    .clamp(0, categories.length - 1);
-                setState(() {
-                  _page = page;
-                  _pageScrolling = false;
-                });
+                _pageScrolling = false;
+                final page = _pageController.page?.round() ?? _page;
+                _selectPage(page.clamp(0, categories.length - 1));
               }
               return false;
             },
             child: PageView.builder(
               controller: _pageController,
-              onPageChanged: (page) {
-                if (!_pageScrolling) setState(() => _page = page);
-              },
+              onPageChanged: _selectPage,
               itemCount: categories.length,
               itemBuilder: (context, index) {
                 return _CategoryKeywordList(
@@ -1353,6 +1470,189 @@ class _CategoryKeywordList extends StatelessWidget {
       3 => const Color(0xFFFFB020),
       _ => colorScheme.onSurfaceVariant,
     };
+  }
+}
+
+/// 歌手搜索结果的统计副行：只保留接口返回的、有意义的计数。
+String _artistStatsText(SearchArtistItem artist) {
+  return [
+    if ((artist.songCount ?? 0) > 0) '${artist.songCount} 首歌曲',
+    if ((artist.albumCount ?? 0) > 0) '${artist.albumCount} 张专辑',
+    if ((artist.mvCount ?? 0) > 0) '${artist.mvCount} 个 MV',
+  ].join(' · ');
+}
+
+/// 歌单播放量文案，与首页歌单卡片的「万次播放」写法保持一致。
+String _playCountText(int value) {
+  if (value >= 10000) {
+    return '${(value / 10000).toStringAsFixed(1)} 万次播放';
+  }
+  return '$value 次播放';
+}
+
+/// 歌单搜索结果的副行：创建者、歌曲数、播放量按顺序拼接，缺失项省略。
+String _playlistMetaText(PlaylistSummary playlist) {
+  final creator = playlist.creatorName ?? playlist.subtitle;
+  return [
+    if (creator != null && creator.isNotEmpty) creator,
+    if ((playlist.songCount ?? 0) > 0) '${playlist.songCount} 首歌曲',
+    if ((playlist.playCount ?? 0) > 0) _playCountText(playlist.playCount!),
+  ].join(' · ');
+}
+
+/// 歌手搜索结果列表。
+class _ArtistResults extends StatelessWidget {
+  const _ArtistResults({
+    required this.artists,
+    required this.onTap,
+    this.controller,
+  });
+
+  final List<SearchArtistItem> artists;
+  final ValueChanged<SearchArtistItem> onTap;
+  final ScrollController? controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return ListView.separated(
+      controller: controller,
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 160),
+      itemCount: artists.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 2),
+      itemBuilder: (context, index) {
+        final artist = artists[index];
+        final subtitle = _artistStatsText(artist);
+        return InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          onTap: () => onTap(artist),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+            child: Row(
+              children: [
+                Artwork(
+                  url: artist.avatarUrl,
+                  size: 58,
+                  borderRadius: 29,
+                  icon: Icons.person_rounded,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        artist.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                      if (subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w500,
+                                fontSize: 13,
+                              ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Icon(Icons.chevron_right_rounded, color: colorScheme.outline),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 歌单搜索结果列表。
+class _PlaylistResults extends StatelessWidget {
+  const _PlaylistResults({
+    required this.playlists,
+    required this.onTap,
+    this.controller,
+  });
+
+  final List<PlaylistSummary> playlists;
+  final ValueChanged<PlaylistSummary> onTap;
+  final ScrollController? controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return ListView.separated(
+      controller: controller,
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 160),
+      itemCount: playlists.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 2),
+      itemBuilder: (context, index) {
+        final playlist = playlists[index];
+        final subtitle = _playlistMetaText(playlist);
+        return InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          onTap: () => onTap(playlist),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+            child: Row(
+              children: [
+                Artwork(
+                  url: playlist.coverUrl,
+                  size: 58,
+                  borderRadius: 8,
+                  icon: Icons.queue_music_rounded,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        playlist.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                      if (subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w500,
+                                fontSize: 13,
+                              ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Icon(Icons.chevron_right_rounded, color: colorScheme.outline),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -1488,10 +1788,7 @@ class _SearchResults extends StatelessWidget {
               onTap: () => onPlay(song),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
-                padding: const EdgeInsets.symmetric(
-                  vertical: 9,
-                  horizontal: 8,
-                ),
+                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
                 decoration: BoxDecoration(
                   color: active
                       ? activeColor.withValues(alpha: .08)
@@ -1509,8 +1806,9 @@ class _SearchResults extends StatelessWidget {
                             bottom: 5,
                             child: DecoratedBox(
                               decoration: BoxDecoration(
-                                color: Theme.of(context).colorScheme.surface
-                                    .withValues(alpha: .88),
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.surface.withValues(alpha: .88),
                                 borderRadius: BorderRadius.circular(
                                   AppRadius.sm,
                                 ),
@@ -1549,148 +1847,150 @@ class _SearchResults extends StatelessWidget {
                                         style: titleStyle,
                                       ),
                               ),
-                                  if (song.needsVip) ...[
-                                    const SizedBox(width: 6),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                        vertical: 1,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: colorScheme.error.withValues(
-                                          alpha: .16,
+                              if (song.needsVip) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colorScheme.error.withValues(
+                                      alpha: .16,
+                                    ),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    'VIP',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: colorScheme.error,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 10,
                                         ),
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        'VIP',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelSmall
-                                            ?.copyWith(
-                                              color: colorScheme.error,
-                                              fontWeight: FontWeight.w800,
-                                              fontSize: 10,
-                                            ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                song.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(
-                                      color: active
-                                          ? activeColor.withValues(alpha: .72)
-                                          : colorScheme.onSurfaceVariant,
-                                      fontWeight: FontWeight.w500,
-                                      fontSize: 13,
-                                    ),
-                              ),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        if (!isExternal)
-                          AnimatedBuilder(
-                            animation: auth,
-                            builder: (context, _) {
-                              final liked = isLiked(song);
-                              return IconButton(
-                                onPressed: () => onLikeTap(song),
-                                icon: Icon(
-                                  liked
-                                      ? Icons.favorite_rounded
-                                      : Icons.favorite_border_rounded,
-                                  color: liked
-                                      ? Colors.redAccent
-                                      : colorScheme.outline,
-                                  size: 27,
+                          const SizedBox(height: 4),
+                          Text(
+                            song.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(
+                                  color: active
+                                      ? activeColor.withValues(alpha: .72)
+                                      : colorScheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w500,
+                                  fontSize: 13,
                                 ),
-                                visualDensity: VisualDensity.compact,
-                              );
-                            },
                           ),
-                        // 三点菜单对全部源开放：网易云歌曲自 PR #192 起可播
-                        // 可下载（wyy /song/url 解析），不再「仅支持播放」。
-                        // 收藏按钮保留仅酷狗：依赖酷狗账号收藏体系。
-                        IconButton(
-                          tooltip: '更多',
-                          onPressed: () {
-                            showSongActionSheet(
-                              context: context,
-                              song: song,
-                              actions: [
-                                SongSheetAction(
-                                  icon: Icons.queue_music_rounded,
-                                  title: '下一首播放',
-                                  onTap: () => addSongToQueueWithFeedback(
-                                    context: context,
-                                    player: player,
-                                    song: song,
-                                  ),
-                                ),
-                                if (!isExternal) ...[
-                                  SongSheetAction(
-                                    icon: Icons.playlist_add_rounded,
-                                    title: '添加到歌单',
-                                    onTap: () => showAddToPlaylistSheet(
-                                      context: context,
-                                      auth: auth,
-                                      song: song,
-                                    ),
-                                  ),
-                                  SongSheetAction(
-                                    icon: Icons.person_rounded,
-                                    title: '查看歌手',
-                                    onTap: () => onViewArtist(song),
-                                  ),
-                                ],
-                                SongSheetAction(
-                                  icon: Icons.info_outline_rounded,
-                                  title: '详细信息',
-                                  subtitle: '专辑、发行日期、时长、音源',
-                                  onTap: () => openSongDetailPage(
-                                    context,
-                                    song,
-                                    api: player.api,
-                                  ),
-                                ),
-                                if (player.downloadController != null)
-                                  SongSheetAction(
-                                    icon:
-                                        player.downloadController!.isDownloaded(
-                                          song,
-                                        )
-                                        ? Icons.download_done_rounded
-                                        : Icons.download_rounded,
-                                    title:
-                                        player.downloadController!.isDownloaded(
-                                          song,
-                                        )
-                                        ? '已下载'
-                                        : '下载',
-                                    onTap: () => player.downloadController!
-                                        .download(song, player.downloadQuality),
-                                  ),
-                              ],
-                            );
-                          },
-                          icon: const Icon(Icons.more_horiz_rounded),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                );
-              },
+                    const SizedBox(width: 10),
+                    if (!isExternal)
+                      AnimatedBuilder(
+                        animation: auth,
+                        builder: (context, _) {
+                          final liked = isLiked(song);
+                          return IconButton(
+                            onPressed: () => onLikeTap(song),
+                            icon: Icon(
+                              liked
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              color: liked
+                                  ? Colors.redAccent
+                                  : colorScheme.outline,
+                              size: 27,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          );
+                        },
+                      ),
+                    // 三点菜单对全部源开放：网易云歌曲自 PR #192 起可播
+                    // 可下载（wyy /song/url 解析），不再「仅支持播放」。
+                    // 收藏按钮保留仅酷狗：依赖酷狗账号收藏体系。
+                    IconButton(
+                      tooltip: '更多',
+                      onPressed: () {
+                        showSongActionSheet(
+                          context: context,
+                          song: song,
+                          actions: [
+                            SongSheetAction(
+                              icon: Icons.queue_music_rounded,
+                              title: '下一首播放',
+                              onTap: () => addSongToQueueWithFeedback(
+                                context: context,
+                                player: player,
+                                song: song,
+                              ),
+                            ),
+                            if (!isExternal) ...[
+                              SongSheetAction(
+                                icon: Icons.playlist_add_rounded,
+                                title: '添加到歌单',
+                                onTap: () => showAddToPlaylistSheet(
+                                  context: context,
+                                  auth: auth,
+                                  song: song,
+                                ),
+                              ),
+                              SongSheetAction(
+                                icon: Icons.person_rounded,
+                                title: '查看歌手',
+                                onTap: () => onViewArtist(song),
+                              ),
+                            ],
+                            SongSheetAction(
+                              icon: Icons.info_outline_rounded,
+                              title: '详细信息',
+                              subtitle: '专辑、发行日期、时长、音源',
+                              onTap: () => openSongDetailPage(
+                                context,
+                                song,
+                                api: player.api,
+                                auth: auth,
+                                player: player,
+                              ),
+                            ),
+                            if (player.downloadController != null)
+                              SongSheetAction(
+                                icon:
+                                    player.downloadController!.isDownloaded(
+                                      song,
+                                    )
+                                    ? Icons.download_done_rounded
+                                    : Icons.download_rounded,
+                                title:
+                                    player.downloadController!.isDownloaded(
+                                      song,
+                                    )
+                                    ? '已下载'
+                                    : '下载',
+                                onTap: () => player.downloadController!
+                                    .download(song, player.downloadQuality),
+                              ),
+                          ],
+                        );
+                      },
+                      icon: const Icon(Icons.more_horiz_rounded),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ),
+              ),
             );
           },
         );
+      },
+    );
   }
 }
 

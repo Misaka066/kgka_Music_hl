@@ -4,8 +4,8 @@ class AppConfig {
   const AppConfig._();
 
   static const appName = 'KA Music';
-  static const appVersion = '5.0.0';
-  static const appVersionCode = '500';
+  static const appVersion = '4.1.0';
+  static const appVersionCode = '410';
 
   static const _defaultApiBaseUrl = 'https://music.api.hoilai.cn';
   // 网易云的路由和鉴权独立，不能沿用酷狗主站的服务器设置或会话。
@@ -73,6 +73,9 @@ class AppConfig {
         uri.host.isEmpty) {
       return '请输入以 http:// 或 https:// 开头的完整服务器地址';
     }
+    if (uri.userInfo.isNotEmpty) {
+      return 'API 地址不能包含用户名或密码';
+    }
     return null;
   }
 
@@ -108,8 +111,7 @@ class AppConfig {
     final normalized = (trimmed == null || trimmed.isEmpty)
         ? null
         : _normalizeBaseUrl(trimmed);
-    if (normalized == null ||
-        normalized == _normalizeBaseUrl(apiBaseUrl)) {
+    if (normalized == null || normalized == _normalizeBaseUrl(apiBaseUrl)) {
       _customBaseUrl = null;
       await prefs.remove(_customBaseUrlKey);
     } else {
